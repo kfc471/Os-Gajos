@@ -3953,12 +3953,14 @@ const D24 = {
   clsLv(ch, id) { const c = this.O(ch).cls.find(x => x.id === id); return c ? this.n(c.lv) : 0; },
   spell(n) {
     const T = this.data.spell, k = this.key(n); if (T[k]) return T[k];
-    const N = Object.keys(T).length; if (!this._enIx || this._enN !== N) { this._enIx = {}; for (const s of Object.values(T)) if (s.en) this._enIx[this.key(s.en)] = s; this._enN = N; }
+    const N = Object.keys(T).length; if (!this._enIx || this._enN !== N) { this._enIx = {}; for (const s of Object.values(T)) { if (s.en) this._enIx[this.key(s.en)] = s; if (s.n && !T[this.key(s.n)]) this._enIx[this.key(s.n)] ||= s; if (s.aka) this._enIx[this.key(s.aka)] ||= s; } this._enN = N; }
     return this._enIx[k] || null;
   },
   /* ---------- valores por nível (tabela ou fórmula) ---------- */
   byLv(v, lv) { if (Array.isArray(v)) return v[Math.max(0, Math.min(v.length, lv) - 1)] ?? 0; return v; },
   ev(expr, g, d = 0) { if (expr == null || expr === '') return d; if (typeof expr === 'number') return expr; try { const v = Dice.calc(String(expr), g); return Number.isFinite(v) ? v : d; } catch { return d; } },
+  /** Subclasses de uma classe: a principal (c.sub) e as extras (c.subx), que podem ser de qualquer classe. */
+  subs(c) { const D = this.data.sub, out = [], seen = new Set(); for (const id of [c && c.sub, ...((c && c.subx) || [])]) if (id && D[id] && !seen.has(id)) { seen.add(id); out.push(D[id]); } return out; },
   /* ---------- características ativas ---------- */
   /** Lista de fontes (características, traços, talentos, itens, bênção…) com seus efeitos. */
   sources(ch, tk) {
@@ -3966,11 +3968,11 @@ const D24 = {
     const push = (src, kind, f, x = {}) => out.push(Object.assign({ src, kind, n: f.n || f[1], d: f.d || f[2] || '', fx: f.fx || f[3] || [], key: x.key || (kind + ':' + (f.n || f[1])) }, x));
     for (const c of o.cls) {
       const C = D.cls[c.id]; if (!C) continue; const L = this.n(c.lv);
-      const SB = c.sub && D.sub[c.sub];
+      const SBS = this.subs(c);
       /* subclasses que substituem traços da classe (ex.: Cavaleiro da Morte troca Mãos Consagradas por Espiral da Morte) */
-      const RP = new Set(); if (SB) for (const f of SB.f || []) if (f[4] && f[4].repl) for (const n of [].concat(f[4].repl)) RP.add(n);
+      const RP = new Set(); for (const SB of SBS) for (const f of SB.f || []) if (f[0] <= L && f[4] && f[4].repl) for (const n of [].concat(f[4].repl)) RP.add(n);
       for (const f of C.f || []) if (f[0] <= L && !RP.has(f[1])) push(C.n, 'cls', f, { key: `${c.id}:${f[1]}`, cls: c.id, lv: f[0], opt: f[4] });
-      if (SB) for (const f of SB.f || []) if (f[0] <= L) push(SB.n, 'sub', f, { key: `${SB.id}:${f[1]}`, cls: c.id, lv: f[0], opt: f[4] });
+      for (const SB of SBS) for (const f of SB.f || []) if (f[0] <= L) push(SB.n, 'sub', f, { key: `${SB.id}:${f[1]}`, cls: c.id, lv: f[0], opt: f[4], sub: SB.id });
     }
     const SP = o.sp && D.sp[o.sp];
     if (SP) for (const f of SP.f || []) if (!f[0] || f[0] <= lv) push(SP.n, 'sp', f, { key: `sp:${f[1]}`, lv: f[0] || 1, opt: f[4] });
@@ -4216,7 +4218,7 @@ const D24 = {
     const o = this.O(ch), D = this.data, g = C.g;
     C.casters = []; let mcLv = 0, nCast = 0, pactLv = 0;
     for (const c of o.cls) {
-      const K = D.cls[c.id]; const SB = c.sub && D.sub[c.sub]; const cast = (SB && SB.cast && this.n(c.lv) >= (SB.cast.from || 3) && SB.cast) || (K && K.cast);
+      const K = D.cls[c.id]; const SB = this.subs(c).find(b => b.cast && this.n(c.lv) >= (b.cast.from || 3)); const cast = (SB && SB.cast) || (K && K.cast);
       if (!cast) continue; const L = this.n(c.lv);
       const ab = cast.ab, mod = C.m[ab];
       const x = { cls: c.id, sub: c.sub, n: K.n + (SB && SB.cast === cast ? ` (${SB.n})` : ''), ab, mod, t: cast.t, L, list: cast.list || c.id,
@@ -4908,7 +4910,10 @@ const Grid = {
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) out.push(k.x + (st + i) * s, k.y + (st + j) * s);
     return out;
   },
+  /** Área presa a um token (t.follow) acompanha a posição dele. */
+  tplFollow(t) { if (!t || !t.follow) return t; const k = S.scene.tokens.find(z => z.id === t.follow); if (k && (k.x !== t.x || k.y !== t.y)) { const dx = k.x - t.x, dy = k.y - t.y; t.x += dx; t.y += dy; t.x2 = (t.x2 || 0) + dx; t.y2 = (t.y2 || 0) + dy; } return t; },
   tokensIn(t) {
+    this.tplFollow(t);
     return S.scene.tokens.filter(k => { if (S.pv && k.hidden) return false; const p = this.tokenCells(k); for (let i = 0; i < p.length; i += 2) if (this.inTpl(t, p[i], p[i + 1])) return true; return false; });
   }
 };
@@ -5452,7 +5457,7 @@ function tplPath(x, t) {
 function tplSizeText(t) {
   const g = S.scene.grid, u = v => U.fmt(v / g.size * g.step);
   if (t.t === 'square') return u(Math.abs(t.x2 - t.x));
-  if (t.t === 'circle') return `raio ${u(t.r)}`;
+  if (t.t === 'circle') return t.pad ? `${u(t.r - t.pad)} em volta` : `raio ${u(t.r)}`;
   if (t.t === 'line') return `${u(t.r)} × ${U.fmt(t.w / g.size * g.step, { single: true })}`;
   return u(t.r);
 }
@@ -5468,7 +5473,7 @@ function drawTpl(x, t, z, hot) {
   x.globalAlpha = 1; x.beginPath(); x.arc(t.x, t.y, 4 / z, 0, TAU); x.fill();
   if (hot) tag(x, tplSizeText(t), t.x, t.y - 10 / z, z, { size: 12, anchor: 'bottom' });
 }
-function drawTemplates(x, z) { for (const t of S.scene.tpls) drawTpl(x, t, z, S.selTpl === t.id); }
+function drawTemplates(x, z) { for (const t of S.scene.tpls) { Grid.tplFollow(t); drawTpl(x, t, z, S.selTpl === t.id); } }
 function drawAuras(x, vb, z) {
   const gs = S.scene.grid.size;
   for (const tk of S.scene.tokens) {
@@ -6097,10 +6102,14 @@ Tools.def('tpl', {
     const sq = S.scene.grid.type === 'square', o = sq ? Grid.snap(d.wx, d.wy, 'vertex') : Grid.snap(d.wx, d.wy, 'center');
     d.mode = 'tpl';
     d.tpl = { id: uid('a'), t: S.sub.tpl, x: o.x, y: o.y, a: 0, r: 0, w: Grid.cellsTo(S.scene.grid.step), x2: o.x, y2: o.y, color: S.sub.tplColor, ang: S.sys.grid.cone || 53.13 };
+    /* área que sai do conjurador (cone/linha “a partir de você”): a origem fica no token e o toque só aponta a direção */
+    const P = UI.pendingTpl, src = P && P.from && S.scene.tokens.find(k => k.id === P.from);
+    if (src) { const t = d.tpl; let a = Math.atan2(d.wy - src.y, d.wx - src.x); if (S.scene.grid.snap && S.scene.grid.type !== 'none') { const st = Math.PI / 12; a = Math.round(a / st) * st; } d.anchor = { r: P.r, src, pad: num(P.pad, 0) }; this.aim(d, a); }
   },
   move(d, w, e) {
     const t = d.tpl, gs = S.scene.grid.size, free = (e && (e.ctrlKey || e.metaKey)) || !S.scene.grid.snap || S.scene.grid.type === 'none';
     const dx = w.x - t.x, dy = w.y - t.y;
+    if (d.anchor) { const s0 = d.anchor.src; let a = Math.atan2(w.y - s0.y, w.x - s0.x); if (!free) { const st = Math.PI / 12; a = Math.round(a / st) * st; } this.aim(d, a); R.req(); return; }
     if (t.t === 'square') {
       let side = Math.max(Math.abs(dx), Math.abs(dy)); if (!free) side = Math.max(1, Math.round(side / gs)) * gs;
       t.x2 = t.x + (dx < 0 ? -side : side); t.y2 = t.y + (dy < 0 ? -side : side); t.r = side;
@@ -6111,12 +6120,19 @@ Tools.def('tpl', {
     }
     R.req();
   },
+  /** Cone/linha presos ao token: começam na borda dele, na direção a. */
+  aim(d, a) { const t = d.tpl, A = d.anchor; t.a = a; t.x = t.x2 = A.src.x + Math.cos(a) * A.pad; t.y = t.y2 = A.src.y + Math.sin(a) * A.pad; t.r = A.r; },
   up(d) {
     const t = d.tpl; if (!t) return;
-    if (!d.moved || t.r <= 0) { const L = Grid.cellsTo(num(S.sub.tplSize, 20)); if (t.t === 'square') { t.x2 = t.x + L; t.y2 = t.y + L; } t.r = L; }
+    if (!d.anchor && (!d.moved || t.r <= 0)) { const L = Grid.cellsTo(num(S.sub.tplSize, 20)); if (t.t === 'square') { t.x2 = t.x + L; t.y2 = t.y + L; } t.r = L; }
     if (Net.live && Net.me) t.by = Net.me;
     if (UI.pendingSave) { t.save = UI.pendingSave; UI.pendingSave = null; }
-    d.tpl = null; Hist.push(); S.scene.tpls.push(t); S.selTpl = t.id; Store.mark(); R.req(); UI.tplPop(t.id);
+    const P = UI.pendingTpl; UI.pendingTpl = null; if (P && P.set) Object.assign(t, P.set);
+    d.tpl = null; d.anchor = null; Hist.push(); S.scene.tpls.push(t);
+    /* volta para a ferramenta de antes (sem fechar o quadro da área recém-posta) */
+    if (P && P.back && S.tool === 'tpl') UI.setTool(P.back);
+    S.selTpl = t.id; Store.mark(); R.req(); UI.tplPop(t.id);
+    if (P && P.done) try { P.done(t); } catch (err) { console.warn(err); }
   },
   cancel(d) { d.tpl = null; R.req(); },
   hover() { R.cv.style.cursor = 'crosshair'; }
@@ -6684,9 +6700,20 @@ const Rules = {
     const pend = { spec, dc, dmg, half: atk.half !== false, label: atk.name || 'Efeito', type: atk.type || '', heal: !!atk.heal };
     const shape = atk.areaT || (atk.area && atk.area.t), size = num(atk.areaS || (atk.area && atk.area.size), 0);
     if (shape && size > 0) {
-      UI.pendingSave = pend; S.sub.tpl = shape; S.sub.tplSize = U.fromSys(size); S.sub.tplColor = DMG_COLOR[atk.type] || DMG_COLOR[TYPE_EN[atk.type]] || S.sub.tplColor;
+      const color = DMG_COLOR[atk.type] || DMG_COLOR[TYPE_EN[atk.type]] || S.sub.tplColor, g = S.scene.grid, half = tk ? Math.max(1, num(tk.s, 1)) * g.size / 2 : 0, L = Grid.cellsTo(U.fromSys(size));
+      pend.ext = Object.assign({}, pend.ext, { src: tk ? tk.id : null });
+      /* área em volta de quem usa (“criaturas a 3 m do dragão”): já nasce no token */
+      if (tk && atk.areaSelf && shape === 'circle') {
+        const t = { id: uid('a'), t: 'circle', x: tk.x, y: tk.y, a: 0, r: L + half, pad: half, w: Grid.cellsTo(g.step), x2: tk.x, y2: tk.y, color, ang: S.sys.grid.cone || 53.13, label: pend.label, once: true, save: pend };
+        if (Net.live && Net.me) t.by = Net.me;
+        Hist.push(); S.scene.tpls.push(t); S.selTpl = t.id; Store.mark(); R.req(); UI.tplPop(t.id); return null;
+      }
+      const from = tk && (shape === 'cone' || shape === 'line') ? tk.id : null;
+      UI.pendingSave = pend; UI.pendingTpl = { set: { label: pend.label, once: true }, from, r: L, pad: from ? half : 0, back: S.tool !== 'tpl' ? S.tool : 'select' };
+      S.sub.tpl = shape; S.sub.tplSize = U.fromSys(size); S.sub.tplColor = color;
       UI.setTool('tpl'); if (isPhone()) UI.closeDock();
-      UI.toast(`${pend.label}: toque no mapa para pôr a área (${{ circle: 'círculo', cone: 'cone', line: 'linha', square: 'cubo' }[shape] || shape} de ${U.fmt(U.fromSys(size))}).`);
+      const nm = { circle: 'círculo', cone: 'cone', line: 'linha', square: 'cubo' }[shape] || shape;
+      UI.toast(from ? `${pend.label}: toque na direção do ${nm} (${U.fmt(U.fromSys(size))}) — sai de ${tk.name}.` : `${pend.label}: toque no mapa para pôr a área (${nm} de ${U.fmt(U.fromSys(size))}).`);
       return null;
     }
     const tids = [...S.targets].filter(id => tok(id) && !(tk && id === tk.id));
@@ -7167,6 +7194,7 @@ const UI = {
   setTool(id) {
     if (Net.player && (id === 'fog' || id === 'walls' || id === 'mist' || id === 'weather' || (id === 'light' && !S.camp.settings.plLight))) return;
     if (S.tool === 'calib' && id !== 'calib' && MapFit.C) MapFit.finish(true, false);
+    if (S.tool !== id && id !== 'tpl') this.pendingTpl = null;
     if (S.tool !== id) { if (S.tool === 'walls') S.wallChain = null; if (S.tool === 'light') S.selLight = null; if (S.tool === 'ruler') S.ruler = null; if (S.selTpl) { S.selTpl = null; this.tplPop(null); } }
     S.tool = id;
     $$('#rail .tool[data-tool]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tool === id)));
@@ -7440,11 +7468,11 @@ const UI = {
   tplPop(id) {
     const el = $('#tplpop'); const t = id && S.scene && S.scene.tpls.find(k => k.id === id);
     if (!t) { el.hidden = true; el.innerHTML = ''; return; }
-    const inside = Grid.tokensIn(t), sys = S.sys, sv = t.save || null;
+    const sv = t.save || null, src = sv && sv.ext && sv.ext.src, inside = Grid.tokensIn(t).filter(k => k.id !== src), sys = S.sys;
     const specs = sys.saves.length ? sys.saves.map(s => ['save:' + s.id, s.label]) : sys.attributes.map(a => ['attr:' + a.id, a.label]);
     if (sv && sv.tid !== t.id) { sv.tid = t.id; this._tpSpec = sv.spec; this._tpDC = sv.dc; this._tpDmg = sv.dmg; }
     const shapeL = { circle: 'Círculo', cone: 'Cone', line: 'Linha', square: 'Quadrado' }[t.t];
-    el.innerHTML = `${sv ? `<div class="row nowrap"><span class="pill brass">${icon('bolt', 'sm')} ${esc(sv.label)}</span></div>` : ''}<div class="row nowrap"><b style="flex:1">${shapeL} · ${esc(tplSizeText(t))}</b><button class="btn icon sm ghost" data-tp="close" aria-label="Fechar">${icon('close', 'sm')}</button></div>
+    el.innerHTML = `${sv || t.label ? `<div class="row nowrap"><span class="pill brass">${icon('bolt', 'sm')} ${esc((sv && sv.label) || t.label)}</span>${t.follow ? '<span class="pill">acompanha o token</span>' : ''}</div>` : ''}<div class="row nowrap"><b style="flex:1">${shapeL} · ${esc(tplSizeText(t))}</b><button class="btn icon sm ghost" data-tp="close" aria-label="Fechar">${icon('close', 'sm')}</button></div>
       <div class="hint">${inside.length ? `${inside.length} token(s) na área: ${esc(inside.map(k => k.name).join(', '))}` : 'Nenhum token dentro da área.'}</div>
       <div class="row"><button class="btn sm" data-tp="target" ${inside.length ? '' : 'disabled'}>${icon('target', 'sm')} Marcar como alvos</button><button class="btn sm danger" data-tp="del">${icon('trash', 'sm')} Remover</button></div>
       ${inside.length && sys.outcome !== 'bands' ? `<h3 class="sec">Teste em área</h3>
@@ -7467,7 +7495,7 @@ const UI = {
     switch (b.dataset.tp) {
       case 'close': S.selTpl = null; this.tplPop(null); R.req(); break;
       case 'del': if (Net.player && t.by !== Net.me) { this.toast('Só quem criou a área ou o mestre pode removê-la.'); return; } Hist.push(); S.scene.tpls = S.scene.tpls.filter(k => k.id !== t.id); S.selTpl = null; this.tplPop(null); Store.mark(); R.req(); break;
-      case 'target': S.targets.clear(); Grid.tokensIn(t).forEach(k => S.targets.add(k.id)); Bus.emit('sel'); R.req(); this.toast(`${S.targets.size} alvo(s) marcado(s)`); break;
+      case 'target': { const src = t.save && t.save.ext && t.save.ext.src; S.targets.clear(); Grid.tokensIn(t).filter(k => k.id !== src).forEach(k => S.targets.add(k.id)); } Bus.emit('sel'); R.req(); this.toast(`${S.targets.size} alvo(s) marcado(s)`); break;
       case 'save': {
         const spec = $('#tpSave').value, dc = Math.floor(num($('#tpDC').value, 10)), dmg = $('#tpDmg').value.trim();
         if (dmg && Dice.check(dmg)) { this.toast('Dano inválido: ' + Dice.check(dmg), 'bad'); return; }
@@ -7475,6 +7503,7 @@ const UI = {
         const sv = t.save || {};
         const sm = Rules.requestSave(Grid.tokensIn(t).filter(k => !(sv.ext && k.id === sv.ext.src)).map(k => k.id), spec, dc, { dmg, half: sv.half !== false, label: sv.label || '', type: sv.type || '', who: sv.who || '', xt: sv.ext && sv.ext.d24 && (sv.ext.d24.xt || sv.ext.d24.cn) });
         if (sm && sv.ext) { Object.assign(sm, sv.ext); Log.upd(sm); }
+        if (t.once) { S.scene.tpls = S.scene.tpls.filter(k => k.id !== t.id); S.selTpl = null; this.tplPop(null); Store.mark(); R.req(); }
         this.tab('dice'); if (isPhone()) this.openDock(); break;
       }
     }
@@ -9922,9 +9951,9 @@ const SRD = {
 function areaOf(desc) {
   const d = String(desc || '');
   let m = d.match(/(\d+)-foot[- ](cone|line|cube|sphere|radius|square|cylinder)/i);
-  if (m) { const t = m[2].toLowerCase(); return { t: t === 'cone' ? 'cone' : t === 'line' ? 'line' : t === 'cube' || t === 'square' ? 'square' : 'circle', size: +m[1] }; }
+  if (m) { const t = m[2].toLowerCase(); const tt = t === 'cone' ? 'cone' : t === 'line' ? 'line' : t === 'cube' || t === 'square' ? 'square' : 'circle'; return { t: tt, size: +m[1], self: tt === 'cone' || tt === 'line' || /centered on (?:it|itself|you|yourself|the [a-z ]+?)\b(?! point)/i.test(d) }; }
   m = d.match(/within (\d+) (?:feet|ft\.?) of (?:it|itself|the [a-z ]+?)(?:[ ,.]|$)/i);
-  if (m) return { t: 'circle', size: +m[1] };
+  if (m) return { t: 'circle', size: +m[1], self: true };
   return null;
 }
 function spellArea(sp) {
@@ -9952,7 +9981,7 @@ function monAtk(a) {
   if (a.dc) {
     const ar = areaOf(a.d), dm = a.dm || [];
     const o = { name: nm, kind: 'save', attr: a.dc[0], bonus: String(a.dc[1]), damage: dm.map(x => x[0]).join(' + '), type: [...new Set(dm.map(x => DMG_PT[x[1]] || x[1]))].join(' + '), half: a.dc[2] === 'half' };
-    if (ar) { o.areaT = ar.t; o.areaS = ar.size; }
+    if (ar) { o.areaT = ar.t; o.areaS = ar.size; if (ar.self) o.areaSelf = 1; }
     return o;
   }
   return null;
@@ -25261,6 +25290,25 @@ const D24_DMGG = (() => {
   ];
 })();
 /* ============================================================
+   D&D 2024 — ajustes finais nos dados de magias
+   · áreas que faltavam (muralhas, círculos, cubos…) para o molde no mapa
+   · nomes em português usados na mesa (o nome antigo continua achável na busca)
+   ============================================================ */
+(function () {
+  if (typeof D24 === 'undefined') return;
+  const AR = {
+    'Blade Barrier': ['line', 100], 'Wall of Fire': ['line', 60], 'Wall of Wind': ['line', 50], 'Wall of Ice': ['line', 100], 'Wall of Thorns': ['line', 60],
+    'Wall of Stone': ['line', 100], 'Wall of Force': ['line', 100], 'Prismatic Wall': ['line', 90], 'Wall of Sand': ['line', 30], 'Wall of Water': ['line', 30], 'Wall of Light': ['line', 60],
+    'Magic Circle': ['cyl', 10], 'Mass Cure Wounds': ['sphere', 30], 'Globe of Invulnerability': ['eman', 10], 'Control Water': ['cube', 100], 'Watery Sphere': ['sphere', 5],
+    'Alarm': ['cube', 20], 'Hallucinatory Terrain': ['cube', 150], 'Plant Growth': ['sphere', 100], 'Create or Destroy Water': ['cube', 30], 'Minor Illusion': ['cube', 5]
+  };
+  for (const [en, ar] of Object.entries(AR)) { const S = D24.spell(en); if (S && !S.ar) S.ar = ar; }
+  /* Sword Burst: nome da mesa “Rompante de Espadas” (o id antigo fica, para não quebrar fichas) */
+  const NM = { 'Sword Burst': ['Rompante de Espadas', 'Explosão de Espadas'] };
+  for (const [en, [n, old]] of Object.entries(NM)) { const S = D24.spell(en); if (S) { S.n = n; S.aka = [].concat(S.aka || [], old).join(' '); } }
+  D24._enIx = null;
+})();
+/* ============================================================
    D&D 2024 — liberdade do mestre:
    - Editor de efeitos (qualquer bônus, vantagem, resistência,
      dano extra, ação, recurso… numa lista que a ficha aplica);
@@ -25851,7 +25899,7 @@ const D24P = {
     if (R0.atk) { const hs = R0.hitSave ? { sv: R0.hitSave.sv, dc: Math.round(D24.ev(D24.bake(R0.hitSave.dc, gv), () => 0, 10)), cn: R0.hitSave.cn, dur: R0.hitSave.dur } : null; const atk = { name: a.n, bonus: String(R0.atk === 'spell' ? C.spatk : Math.round(D24.ev(D24.bake(R0.atk, gv), () => 0, 0))), damage: dmg, kind: R0.range && R0.range > 5 ? 'ranged' : 'melee', range: R0.range ? R0.range + ' ft' : '', tags: [R0.atk === 'spell' ? 'spell' : 'weapon'], noEco: true, d24: { act: a.n, ch: ch.id, hitSave: hs } }; return Rules.rollAttack(tk, atk); }
     if (R0.save) {
       const dc = R0.dc === 'spell' ? C.dc : Math.round(D24.ev(D24.bake(R0.dc, gv), () => 0, 10));
-      return D24S.saveFx(tk, ch, { label: a.n, sv: R0.save, dc, dmg, half: !!R0.hf, ar: R0.area, cn: R0.cn, fdur: R0.dur || 10 });
+      return D24S.saveFx(tk, ch, { label: a.n, sv: R0.save, dc, dmg, half: !!R0.hf, ar: R0.area, cn: R0.cn, fdur: R0.dur || 10, self: R0.self != null ? !!R0.self : !!(R0.area && ['eman', 'cone', 'line'].includes(R0.area[0])), once: true });
     }
   },
   async special(tk, ch, a, C) {
@@ -25900,8 +25948,7 @@ const D24S_ = {
       for (const n of [].concat(p.s || [])) { const S0 = D24.spell(n); if (!S0) continue; const cur = out.get(S0.id); const free = !!p.free || ['sp', 'feat'].includes(p._s && p._s.kind); out.set(S0.id, Object.assign(cur || {}, { S: S0, cls: (cur && cur.cls) || p._s.cls || '', prep: true, always: true, free: free && S0.l > 0, ab: p.ab || (cur && cur.ab), src: p._s && p._s.n })); }
     }
     /* magias de subclasse sempre preparadas (Domínio, Juramento, Patrono…) */
-    for (const c of o.cls) {
-      const SB = c.sub && D.sub[c.sub]; if (!SB) continue;
+    for (const c of o.cls) for (const SB of D24.subs(c)) {
       const L = D24.n(c.lv), sp = Object.assign({}, SB.spells || {});
       if (SB.id === 'land') for (const id of [].concat(o.pick[`${SB.id}:Magias do Círculo da Terra`] || [])) { const T = D.opt[id]; if (T && T.spells) for (const [k, v] of Object.entries(T.spells)) sp[k] = (sp[k] || []).concat(v); }
       for (const [k, list] of Object.entries(sp)) if (L >= +k) for (const n of list) { const S0 = D24.spell(n); if (S0) out.set(S0.id, Object.assign(out.get(S0.id) || {}, { S: S0, cls: c.id, prep: true, always: true, src: SB.n })); }
@@ -25995,10 +26042,12 @@ const D24S_ = {
       D24P.autoDmg(tk, `${S0.n} (${darts} dardo${darts > 1 ? 's' : ''}${ts.length > 1 ? `, ${per} em cada` : ''})`, ts.map(t => t.id), D24.partsExpr([{ x, t: one.t, f: one.f }])); return;
     }
     if (S0.sv) {
-      this.saveFx(tk, ch, { label: S0.n, sv: S0.sv, dc: cs.dc, dmg, half: !!S0.hf, ar: S0.ar, cn: S0.cn, fail: S0.fail, fdur: S0.fdur || this.durR(S0), sid: S0.id, cc: !!S0.cc, potent: !!(C.byK.potentcantrip && S0.l === 0) });
+      this.saveFx(tk, ch, { label: S0.n, sv: S0.sv, dc: cs.dc, dmg, half: !!S0.hf, ar: S0.ar, cn: S0.cn, fail: S0.fail, fdur: S0.fdur || this.durR(S0), sid: S0.id, cc: !!S0.cc, potent: !!(C.byK.potentcantrip && S0.l === 0), self: this.selfArea(S0), once: this.instant(S0) && !S0.cc });
       if (S0.burst) Log.sys(`${S0.n}: depois, a explosão pede ${D24_ABS[S0.burst.sv]} na área.`);
       return;
     }
+    /* magia de área sem salvaguarda (Escuridão, Névoa, Silêncio, auras…): só marca a área no mapa */
+    if (S0.ar && tk) this.area(tk, ch, { ar: S0.ar, label: S0.n, self: this.selfArea(S0), cc: !!S0.cc, once: false, color: '#9b7bff' }, null);
     if (S0.hl || S0.heal) {
       let ex = String(S0.hl || S0.heal); if (S0.ud && k) ex += ` + ${k}*${S0.ud}`.replace(/(\d+)\*(\d+)d(\d+)/, (z, a, b, c) => `${a * b}d${c}`);
       const hb = (C.byK.healbonus || []).reduce((a, e) => a + Math.round(D24.ev(e.v, gv, 0)), 0);
@@ -26025,18 +26074,43 @@ const D24S_ = {
     if (S0.tp) Log.sys(`${S0.n}: ${who} se teletransporta até ${U.fmt(U.fromFt(S0.tp))}.`);
     if (S0.zone && S0.heal) { /* cura em área: aplicada pela ação de cada rodada */ }
   },
+  SHAPE: { sphere: 'circle', cyl: 'circle', eman: 'circle', cube: 'square', cone: 'cone', line: 'line' },
+  /** Área centrada no conjurador ou saindo dele (alcance Pessoal, ou Emanação). */
+  selfArea(S0) { return !!(S0.ar && (S0.ar[0] === 'eman' || S0.rg === 'self')); },
+  instant(S0) { return /instant/i.test(String(S0.du || 'Instantânea')); },
+  /** Põe a área no mapa. Emanação/esfera pessoal nasce no conjurador (e o acompanha se durar);
+      cone e linha pessoais saem do conjurador e o toque só escolhe a direção; o resto se põe com um toque. */
+  area(tk, ch, x, save) {
+    const ar = x.ar, shape = ar && this.SHAPE[ar[0]]; if (!shape || !S.scene) return null;
+    const g = S.scene.grid, size = U.fromSys(num(ar[1], 5)), half = tk ? Math.max(1, num(tk.s, 1)) * g.size / 2 : 0, color = x.color || '#7fb2ff';
+    const linkConc = t => { if (x.cc && ch && tk) { const o = D24.O(ch); if (o.conc) this.linkConc(tk, ch, [{ tpl: t.id }]); } };
+    const set = { label: x.label, once: !!x.once };
+    if (tk && x.self && shape === 'circle') {
+      const t = Object.assign({ id: uid('a'), t: 'circle', x: tk.x, y: tk.y, a: 0, r: Grid.cellsTo(size) + half, pad: half, w: Grid.cellsTo(g.step), x2: tk.x, y2: tk.y, color, ang: S.sys.grid.cone || 53.13 }, set, x.once ? {} : { follow: tk.id });
+      if (Net.live && Net.me) t.by = Net.me; if (save) t.save = save;
+      Hist.push(); S.scene.tpls.push(t); S.selTpl = t.id; Store.mark(); R.req(); UI.tplPop(t.id); linkConc(t);
+      if (save) UI.toast(`${x.label}: ${Grid.tokensIn(t).filter(k => k.id !== tk.id).length} na área — toque em “Rolar” no quadro da área.`);
+      return t;
+    }
+    const from = tk && x.self && (shape === 'cone' || shape === 'line') ? tk.id : null;
+    UI.pendingSave = save || null;
+    UI.pendingTpl = { set, from, r: Grid.cellsTo(size), pad: from ? half : 0, done: linkConc, back: S.tool !== 'tpl' ? S.tool : 'select' };
+    S.sub.tpl = shape; S.sub.tplSize = size; S.sub.tplColor = color;
+    UI.setTool('tpl'); if (isPhone()) UI.closeDock();
+    UI.toast(from ? `${x.label}: toque no mapa na direção do ${shape === 'cone' ? 'cone' : 'raio'} — ele sai de ${tk.name}.` : `${x.label}: toque no mapa onde fica o centro da área${save ? '; depois “Rolar” no quadro da área' : ''}.`);
+    return null;
+  },
   durR(S0) { const d = String(S0.du || ''); const m = d.match(/(\d+)\s*(minuto|hora|rodada)/); if (!m) return 10; return m[2] === 'rodada' ? +m[1] : m[2] === 'minuto' ? +m[1] * 10 : +m[1] * 600; },
   /** Salvaguarda: área (molde no mapa) ou alvos marcados; condições e efeitos em quem falhar. */
   saveFx(tk, ch, x) {
     const meta = { label: x.label, cn: x.cn || [], xt: [].concat(x.cn || [], x.sid ? ['spell'] : []), fail: x.fail || null, fdur: x.fdur || 10, by: tk ? tk.id : null, ch: ch.id, cc: !!x.cc, potent: !!x.potent, t: Date.now() };
     const spec = 'save:' + x.sv;
-    const shape = x.ar ? { sphere: 'circle', cyl: 'circle', eman: 'circle', cube: 'square', cone: 'cone', line: 'line' }[x.ar[0]] : null;
+    const shape = x.ar ? this.SHAPE[x.ar[0]] : null;
     const ts = [...S.targets].filter(id => tok(id) && !(tk && id === tk.id));
-    if (shape && !ts.length) {
-      UI.pendingSave = { spec, dc: x.dc, dmg: x.dmg, half: x.half, label: x.label, type: '', who: D24P.who(tk, ch), ext: { src: tk ? tk.id : null, d24: meta } };
-      S.sub.tpl = shape; S.sub.tplSize = U.fromSys(x.ar[1]); const p0 = D24.parts(x.dmg); S.sub.tplColor = (p0 && D24_DTC[p0[0].t]) || '#7fb2ff';
-      UI.setTool('tpl'); if (isPhone()) UI.closeDock();
-      UI.toast(`${x.label}: toque no mapa para pôr a área; depois “Pedir salvaguarda” no molde.`);
+    /* área: emanações e áreas “a partir de você” sempre vão para o mapa; áreas num ponto, quando não há alvos marcados */
+    if (shape && tk && (x.self || !ts.length)) {
+      const p0 = D24.parts(x.dmg);
+      this.area(tk, ch, Object.assign({}, x, { color: (p0 && p0[0] && D24_DTC[p0[0].t]) || '#7fb2ff' }), { spec, dc: x.dc, dmg: x.dmg, half: x.half, label: x.label, type: '', who: D24P.who(tk, ch), ext: { src: tk ? tk.id : null, d24: meta } });
       return null;
     }
     if (!ts.length) { this._sv = meta; return Rules.saveAction(tk, { kind: 'save', name: x.label, bonus: String(x.dc), attr: x.sv, damage: x.dmg, half: x.half, noEco: true, range: '' }); }
@@ -26078,7 +26152,7 @@ const D24S_ = {
   endConc(tk, quiet, ch0) {
     const ch = ch0 || (tk && Actor.ch(tk)); if (!ch || !ch.d24) return; const o = D24.O(ch); const c = o.conc; if (!c) return;
     o.conc = null;
-    for (const L of c.links || []) { const t = tok(L.tid); if (t) Conds.remove(t, L.cid); }
+    for (const L of c.links || []) { if (L.tpl) { if (S.scene && S.scene.tpls.some(k => k.id === L.tpl)) { S.scene.tpls = S.scene.tpls.filter(k => k.id !== L.tpl); if (S.selTpl === L.tpl) { S.selTpl = null; UI.tplPop(null); } Store.mark(); R.req(); } continue; } const t = tok(L.tid); if (t) Conds.remove(t, L.cid); }
     o.fxt = (o.fxt || []).filter(e => !(e.conc && e.sid === c.sid));
     if (tk && Conds.has(tk, 'concentrating')) { const L = Actor.conds(tk), i = L.findIndex(k => k.id === 'concentrating'); if (i >= 0) L.splice(i, 1); Conds.changed(); }
     if (!quiet) Log.sys(`${tk ? tk.name : ch.name} encerra a concentração em ${c.n}.`);
@@ -26272,7 +26346,7 @@ const DSH = {
     return `${!made ? this.wizard(ch) : ''}
       <div class="d24-top"><button class="ord-photo" data-dx="img" style="${url ? `background-image:url('${url}')` : ''}" aria-label="Trocar imagem">${url ? '' : icon('image')}</button>
         <div class="grid2" style="gap:8px 12px;flex:1"><label class="fld">Nome<input type="text" data-dp="name" value="${esc(ch.name)}" maxlength="60"></label>
-          <div class="fld">Classes<div class="d24-cls">${o.cls.length ? o.cls.map(c => { const K = D.cls[c.id] || { n: c.id }, SB = c.sub && D.sub[c.sub]; return `<span class="pill">${esc(K.n)} ${c.lv}${SB ? ' · ' + esc(SB.n) : ''}</span>`; }).join('') : '<span class="hint">—</span>'}</div></div>
+          <div class="fld">Classes<div class="d24-cls">${o.cls.length ? o.cls.map(c => { const K = D.cls[c.id] || { n: c.id }, SBS = D24.subs(c); return `<span class="pill">${esc(K.n)} ${c.lv}${SBS.length ? ' · ' + SBS.map(b => esc(b.n)).join(' + ') : ''}</span>`; }).join('') : '<span class="hint">—</span>'}</div></div>
           <div class="fld">Espécie<b>${esc((D.sp[o.sp] || {}).n || '—')}${o.lin && D.sp[o.sp] && D.sp[o.sp].lin ? ' · ' + esc((D.sp[o.sp].lin.find(l => l.id === o.lin) || {}).n || '') : ''}</b></div>
           <div class="fld">Antecedente<b>${esc((D.bg[o.bg] || {}).n || '—')}</b></div></div></div>
       ${this.sec('Atributos')}<div class="d24-abs">${attr}</div>
@@ -26348,6 +26422,21 @@ const DSH = {
     if (ch.kind === 'pc' && o.sp && D.sp[o.sp] && D.sp[o.sp].lin && !o.lin) out.push({ s: { n: 'Linhagem', key: 'lin' }, kind: 'lin' });
     return out;
   },
+  /** Seletor de subclasse (principal + extras). Lista as da própria classe primeiro e depois as de todas as outras classes. */
+  subOpts(c, cur, skip = []) {
+    const D = D24.data, lab = b => b.n + (b.src && b.src !== 'LDJ' ? ` (${b.src})` : ''), by = {};
+    for (const b of Object.values(D.sub)) if (!skip.includes(b.id)) (by[b.cls] ||= []).push(b);
+    const grp = (k, t) => (by[k] || []).length ? `<optgroup label="${esc(t)}">${by[k].sort((a, b) => a.n.localeCompare(b.n)).map(b => `<option value="${esc(b.id)}"${b.id === cur ? ' selected' : ''}>${esc(lab(b))}</option>`).join('')}</optgroup>` : '';
+    const others = Object.keys(by).filter(k => k !== c.id).sort((a, b) => ((D.cls[a] || {}).n || a).localeCompare((D.cls[b] || {}).n || b));
+    return grp(c.id, (D.cls[c.id] || {}).n || c.id) + others.map(k => grp(k, 'De ' + ((D.cls[k] || {}).n || k))).join('');
+  },
+  subPick(c) {
+    const D = D24.data, K = D.cls[c.id] || { n: c.id }, ex = (c.subx || []).filter(id => D.sub[id] && id !== c.sub);
+    return `<label class="fld">Subclasse<select data-dsub="${c.id}"><option value="">Escolha…</option>${this.subOpts(c, c.sub || '')}</select></label>
+      <div class="fld d24-subx"><span>Subclasses extras <small class="hint">— de qualquer classe; os traços chegam pelo seu nível de ${esc(K.n)}</small></span>
+        ${ex.length ? `<div class="chips">${ex.map(id => { const b = D.sub[id]; return `<span class="pill">${esc(b.n)} <small class="hint">${esc((D.cls[b.cls] || {}).n || b.cls)}</small> <button class="btn icon xs ghost" data-dsubxdel="${c.id}" data-v="${esc(id)}" aria-label="Tirar ${esc(b.n)}" title="Tirar">×</button></span>`; }).join('')}</div>` : ''}
+        <select data-dsubx="${c.id}"><option value="">+ Adicionar outra subclasse…</option>${this.subOpts(c, '', [c.sub, ...ex])}</select></div>`;
+  },
   optsFor(g, x = {}) {
     const D = D24.data;
     if (g === 'skill' || g === 'expertise') { const from = x.from && x.from !== 'any' ? x.from : D24_SK.map(s => s[0]); return from.map(s => [s, D24_SKL[s]]); }
@@ -26359,7 +26448,7 @@ const DSH = {
     const groups = { cls: 'Classe', sub: 'Subclasse', sp: 'Espécie', bg: 'Antecedente', feat: 'Talentos', opt: 'Escolhas', item: 'Itens', bless: 'Bênção', void: 'Preço do Vazio', gm: 'Efeitos do mestre' };
     const choice = (s) => {
       const P = s.opt || {}, out = [];
-      if (P.subclass) { const c = o.cls.find(x => x.id === s.cls); if (c) { const L = Object.values(D.sub).filter(b => b.cls === c.id); out.push(`<label class="fld">Subclasse<select data-dsub="${c.id}">${optHTML([['', 'Escolha…'], ...L.map(b => [b.id, b.n + (b.src && b.src !== 'LDJ' ? ` (${b.src})` : '')])], c.sub || '')}</select></label>`); } }
+      if (P.subclass) { const c = o.cls.find(x => x.id === s.cls); if (c) out.push(this.subPick(c)); }
       if (P.feat) { const cur = o.feats.find(f => f.slot === s.key); const cat = P.feat; const L = Object.values(D.feat).filter(F => cat === 'asi' ? F.cat === 'general' && (!F.lv || C.lv >= F.lv) || F.cat === 'origin' : cat === 'epic' ? F.cat === 'epic' || F.cat === 'general' : cat === 'fstyle' ? F.cat === 'fs' : F.cat === 'origin'); out.push(`<label class="fld">Talento<select data-dfeat="${esc(s.key)}">${optHTML([['', 'Escolha…'], ...L.sort((a, b) => a.n.localeCompare(b.n)).map(F => [F.id, F.n + (F.src && F.src !== 'LDJ' ? ` (${F.src})` : '')])], cur ? cur.id : '')}</select></label>`); }
       if (P.pick) { const lvc = s.cls ? D24.clsLv(ch, s.cls) : C.lv, n = Array.isArray(P.pick.n) ? D24.byLv(P.pick.n, lvc) : num(P.pick.n, 1), cur = [].concat(o.pick[s.key] || []); const L = this.optsFor(P.pick.g, Object.assign({ lvc }, P.pick)); out.push(`<div class="fld"><span>Escolha ${n} <small class="hint">(${cur.length}/${n})</small></span><div class="chips">${L.map(([id, l]) => `<button class="chip" data-dpick="${esc(s.key)}" data-v="${id}" data-n="${n}" aria-pressed="${cur.includes(id)}" title="${esc((D.opt[id] || {}).s || '')}">${esc(l)}</button>`).join('')}</div></div>`); }
       if (s.kind === 'feat' && s.ft) { const F = D.feat[s.ft.id]; if (F && F.asi) { const ch2 = (s.ft.ch ||= {}).a ||= {}; const from = F.asi.from === 'any' ? D24_AB.map(a => a[0]) : F.asi.from; out.push(`<div class="fld"><span>Atributos (+${F.asi.n}${F.asi.split ? ', pode dividir' : ''})</span><div class="row" style="gap:4px;flex-wrap:wrap">${from.map(a => `<label class="d24-asi">${D24_ABS[a]} <input type="number" min="0" max="${F.asi.n}" data-dasi="${s.ft.uid}" data-a="${a}" value="${num(ch2[a]) || ''}" placeholder="0"></label>`).join('')}</div></div>`); }
@@ -26420,7 +26509,7 @@ const DSH = {
     const extra = new Set(); if (C.casters.length) for (const e of C.byK.lists || []) for (const n of [].concat(e.s || [])) { const S0 = D24.spell(n); if (S0) extra.add(S0.id); }
     const maxL = Math.max(0, ...C.slots.map((n, i) => (n ? i + 1 : 0)), C.pact ? C.pact.l : 0);
     let q = '', all = !lists.size, lv = '';
-    const L = () => Object.values(D.spell).filter(s => !s.void && (all || (s.c || []).some(c => lists.has(c)) || extra.has(s.id)) && (all || s.l <= maxL) && (lv === '' || s.l === +lv) && (!q || normTxt(s.n + ' ' + (s.en || '')).includes(normTxt(q)))).sort((a, b) => a.l - b.l || a.n.localeCompare(b.n)).slice(0, 150);
+    const L = () => Object.values(D.spell).filter(s => !s.void && (all || (s.c || []).some(c => lists.has(c)) || extra.has(s.id)) && (all || s.l <= maxL) && (lv === '' || s.l === +lv) && (!q || normTxt(s.n + ' ' + (s.en || '') + ' ' + (s.aka || '')).includes(normTxt(q)))).sort((a, b) => a.l - b.l || a.n.localeCompare(b.n)).slice(0, 150);
     const list = () => L().map(s => `<button class="btn d24-pick ${o.spells[s.id] ? 'on' : ''}" data-v="${s.id}"><b>${esc(s.n)}</b><span class="hint">${s.l ? s.l + 'º' : 'truque'} · ${esc(D24_SCH[s.e] || '')}${s.src && s.src !== 'LDJ' ? ' · ' + esc(s.src) : ''}</span><small>${esc(s.s)}</small></button>`).join('') || '<div class="empty">Nada encontrado.</div>';
     const cls0 = C.casters[0] ? C.casters[0].cls : '';
     await UI.dialog({ title: 'Magias', cls: 'wide', body: `<div class="row" style="gap:6px;flex-wrap:wrap"><input type="search" id="spQ" placeholder="Buscar magia…" style="flex:1"><select id="spL" style="width:auto">${optHTML([['', 'Todos os círculos'], ...Array.from({ length: 10 }, (_, i) => [String(i), i ? i + 'º' : 'Truques'])], '')}</select><label class="chk"><input type="checkbox" id="spA" ${all ? 'checked' : ''}> todas as listas</label></div><p class="hint" style="margin:4px 0">Listas: ${[...lists].map(l => (D.cls[l] || { n: l }).n).join(', ') || 'nenhuma'} · até ${maxL}º círculo. Toque para adicionar/tirar.</p><div class="d24-picklist" id="spList">${list()}</div>`, buttons: [{ label: 'Pronto', primary: true, value: true }], onOpen: d => {
@@ -26451,8 +26540,8 @@ const DSH = {
       return `<div class="d24-it ${magic ? 'magic' : ''}" data-ii="${i}"><input type="number" min="0" data-dinv="q" value="${num(it.q, 1)}" class="q" aria-label="Quantidade"><div class="nm"><b>${esc(I.n || '?')}</b>${I.rar ? ` <span class="pill rar">${esc(I.rar)}</span>` : ''}${I.t === 'weapon' ? ` <span class="hint">${esc(I.fix ? I.fix + ' fixo' : I.dmg || '')} ${esc(D24.label(I.dt))}${I.pierce ? ' · nega resistência' : ''}${I.bonus ? ' · +' + I.bonus : ''}</span>` : I.t === 'armor' ? ` <span class="hint">CA ${I.cat === 'shield' ? '+' : ''}${num(I.ac) + num(I.bonus)}</span>` : ''}${I.s ? `<small class="hint">${esc(I.s.slice(0, 160))}</small>` : ''}</div>
         ${['weapon', 'armor'].includes(I.t) || I.fx ? `<label class="chk" title="Equipado / empunhado"><input type="checkbox" data-dinv="eq" ${it.eq ? 'checked' : ''}> ${I.t === 'weapon' ? 'empunha' : 'veste'}</label>` : ''}
         ${I.att ? `<label class="chk" title="Sintonizado"><input type="checkbox" data-dinv="att" ${it.att ? 'checked' : ''}> sint.</label>` : ''}${I.t === 'weapon' && C.byK.pactblade ? `<label class="chk" title="Arma do Pacto (usa CAR)"><input type="checkbox" data-dinv="pact" ${it.pact ? 'checked' : ''}> pacto</label>` : ''}${I.t === 'weapon' && C.byK.absorbw ? `<label class="chk" title="Arma absorvida pelas motosserras (Arma Viva)"><input type="checkbox" data-dinv="abs" ${it.abs ? 'checked' : ''}> absorvida</label>` : ''}
-        ${I.heal ? `<button class="btn xs" data-dx="drink:${i}">Beber</button>` : ''}${gm ? `<button class="btn icon xs ghost" data-dx="forge:${i}" title="Editar / forjar">${icon('edit', 'sm')}</button>` : ''}<button class="btn icon xs ghost danger" data-dx="invdel:${i}" aria-label="Tirar">${icon('trash', 'sm')}</button></div>`; }).join('');
-    return `<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-dx="invadd">${icon('plus', 'sm')} Item</button>${gm ? `<button class="btn sm void" data-dx="forge:new">⚒ Forjar item mágico</button>${(S.camp.d24lib || []).length ? `<button class="btn sm ghost" data-dx="lib">Itens forjados da mesa (${S.camp.d24lib.length})</button>` : ''}` : ''}<span class="spacer"></span><span class="pill ${att > attMax ? 'bad' : ''}">Sintonia ${att}/${attMax}</span><span class="pill ${kg > cap ? 'bad' : ''}">${fmtNum(Math.round(kg * 10) / 10)} / ${fmtNum(cap)} kg</span></div>
+        ${I.heal ? `<button class="btn xs" data-dx="drink:${i}">Beber</button>` : ''}${gm || it.forged === 'pl' ? `<button class="btn icon xs ghost" data-dx="forge:${i}" title="Editar na Forja">${icon('edit', 'sm')}</button>` : ''}<button class="btn icon xs ghost danger" data-dx="invdel:${i}" aria-label="Tirar">${icon('trash', 'sm')}</button></div>`; }).join('');
+    return `<div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-dx="invadd">${icon('plus', 'sm')} Item</button><button class="btn sm void" data-dx="forge:new">⚒ Forjar item</button>${(S.camp.d24lib || []).length ? `<button class="btn sm ghost" data-dx="lib">Itens forjados da mesa (${S.camp.d24lib.length})</button>` : ''}<span class="spacer"></span><span class="pill ${att > attMax ? 'bad' : ''}">Sintonia ${att}/${attMax}</span><span class="pill ${kg > cap ? 'bad' : ''}">${fmtNum(Math.round(kg * 10) / 10)} / ${fmtNum(cap)} kg</span></div>
       <div class="stack" style="gap:6px;margin-top:8px">${rows || '<div class="empty" style="padding:12px">Inventário vazio.</div>'}</div>
       ${this.sec('Moedas')}<div class="d24-coins">${[['pc', 'PC'], ['pp', 'PP'], ['pe', 'PE'], ['po', 'PO'], ['pl', 'PL']].map(([k, l]) => `<label class="fld">${l}<input type="number" min="0" data-dcoin="${k}" value="${num(o.coins[k])}"></label>`).join('')}</div>`;
   },
@@ -26500,7 +26589,8 @@ const DSH = {
     if (t.dataset.dw) { if (!change && t.tagName === 'SELECT') return true; this.wzSet(ch, t.dataset.dw, v); return true; }
     if (t.dataset.dwa) { if (!change) return true; const w = (o.wz ||= {}), arr = (w.arr ||= {}); if (v === '') delete arr[t.dataset.dwa]; else arr[t.dataset.dwa] = num(v, 8); ch.a[t.dataset.dwa] = v === '' ? 10 : num(v, 8); this.save(true); return true; }
     if (t.dataset.dwb) { if (!change) return true; const bga = (o.bga ||= {}), n = +t.dataset.dwb; for (const a of Object.keys(bga)) if (bga[a] === n) delete bga[a]; if (v) { delete bga[v]; bga[v] = n; } this.save(true); return true; }
-    if (t.dataset.dsub) { if (!change) return true; const c = o.cls.find(x => x.id === t.dataset.dsub); if (c) c.sub = v || null; this.save(true); return true; }
+    if (t.dataset.dsub) { if (!change) return true; const c = o.cls.find(x => x.id === t.dataset.dsub); if (c) { c.sub = v || null; if (c.subx) c.subx = c.subx.filter(id => id !== c.sub); } this.save(true); return true; }
+    if (t.dataset.dsubx) { if (!change) return true; const c = o.cls.find(x => x.id === t.dataset.dsubx); if (c && v && D24.data.sub[v] && v !== c.sub) { c.subx = (c.subx || []).filter(id => id !== v).concat(v); Log.sys(`${ch.name} ganhou a subclasse extra ${D24.data.sub[v].n}.`); } this.save(true); return true; }
     if (t.dataset.dfeat) { if (!change) return true; const k = t.dataset.dfeat; o.feats = o.feats.filter(f => f.slot !== k); if (v) o.feats.push({ id: v, uid: uid('ft'), slot: k, ch: {} }); this.save(true); return true; }
     if (t.matches('[data-dfnew]')) { if (!change || !v) return true; o.feats.push({ id: v, uid: uid('ft'), ch: {} }); this.save(true); return true; }
     if (t.dataset.dasi) { const ft = o.feats.find(f => f.uid === t.dataset.dasi); if (!ft) return true; const F = D24.data.feat[ft.id]; const A = ((ft.ch ||= {}).a ||= {}); const n = clamp(Math.round(num(t.value, 0)), 0, F && F.asi ? F.asi.n : 2); if (n) A[t.dataset.a] = n; else delete A[t.dataset.a]; const tot = Object.values(A).reduce((a, b) => a + b, 0); if (F && F.asi && tot > F.asi.n) { A[t.dataset.a] = Math.max(0, n - (tot - F.asi.n)); } this.save(change); return true; }
@@ -26546,6 +26636,7 @@ const DSH = {
     const mm = t.closest('[data-dmast]'); if (mm) { const v = mm.dataset.dmast, L = (o.mast ||= []), n = D24P.mastN(this.C()); if (L.includes(v)) o.mast = L.filter(x => x !== v); else { if (L.length >= n) L.shift(); L.push(v); } this.save(true); return true; }
     const nm = t.closest('[data-dnm]'); if (nm) { const N = (o.npc ||= {}), k = nm.dataset.dnm, v = nm.dataset.v, cur = [].concat(N[k] || []); N[k] = cur.includes(v) ? cur.filter(x => x !== v) : cur.concat(v); this.save(true); return true; }
     const sd = t.closest('[data-dspdel]'); if (sd) { delete o.spells[sd.dataset.dspdel]; this.save(true); return true; }
+    const sx = t.closest('[data-dsubxdel]'); if (sx) { const c = o.cls.find(x => x.id === sx.dataset.dsubxdel); if (c) c.subx = (c.subx || []).filter(id => id !== sx.dataset.v); this.save(true); return true; }
     const fd = t.closest('[data-dfdel]'); if (fd) { o.feats = o.feats.filter(f => f.uid !== fd.dataset.dfdel); this.save(true); return true; }
     const gd = t.closest('[data-gmdel]'); if (gd) { o.fxl.splice(+gd.dataset.gmdel, 1); this.save(true); return true; }
     const sd2 = t.closest('[data-dstd]'); if (sd2) { this.std(tk, ch, sd2.dataset.dstd); return true; }
@@ -26565,7 +26656,7 @@ const DSH = {
       case 'invadd': this.invAdd(ch); break;
       case 'invdel': o.inv.splice(+arg, 1); this.save(true); break;
       case 'drink': { const it = o.inv[+arg]; const I = it && D24.itemOf(it); if (!I) break; const r = Dice.roll(I.heal, {}); Log.post({ kind: 'roll', who: ch.name, src: tk ? tk.id : null, label: `${I.n} (cura)`, total: r.total, html: r.html }); if (tk) Rules.heal(tk.id, r.total); it.q = num(it.q, 1) - 1; if (it.q <= 0) o.inv.splice(+arg, 1); this.save(true); break; }
-      case 'forge': (async () => { const it = arg === 'new' ? null : o.inv[+arg]; const base = it ? Object.assign({}, D24.itemOf(it), { uid: it.uid, q: it.q, eq: it.eq, att: it.att }) : null; if (base) delete base.ref; const x2 = await D24F.edit(base, it ? 'Editar item' : 'Forja de itens'); if (!x2) return; if (it) { Object.keys(it).forEach(kk => delete it[kk]); Object.assign(it, x2); } else { o.inv.push(Object.assign(x2, { q: 1 })); const lib = D24F.lib(); const i2 = lib.findIndex(z => z.n === x2.n); const copy = deep(x2); delete copy.eq; delete copy.att; if (i2 >= 0) lib[i2] = copy; else lib.push(copy); Log.sys(`⚒ Forjado: ${x2.n}.`); } this.save(true); })(); break;
+      case 'forge': (async () => { const it = arg === 'new' ? null : o.inv[+arg]; const base = it ? Object.assign({}, D24.itemOf(it), { uid: it.uid, q: it.q, eq: it.eq, att: it.att }) : null; if (base) delete base.ref; const x2 = await D24F.edit(base, it ? 'Editar item' : 'Forja de itens'); if (!x2) return; const who = Net.player ? 'pl' : (it && it.forged) || 'gm'; if (it) { Object.keys(it).forEach(kk => delete it[kk]); Object.assign(it, x2, { forged: who }); if (Net.player) Log.sys(`⚒ ${ch.name} reforjou: ${x2.n}.`); } else { o.inv.push(Object.assign(x2, { q: 1, forged: who })); if (!Net.player) { const lib = D24F.lib(); const i2 = lib.findIndex(z => z.n === x2.n); const copy = deep(x2); delete copy.eq; delete copy.att; delete copy.forged; if (i2 >= 0) lib[i2] = copy; else lib.push(copy); } Log.sys(`⚒ ${Net.player ? ch.name + ' forjou' : 'Forjado'}: ${x2.n}${x2.rar ? ' (' + x2.rar + ')' : ''}.`); } this.save(true); })(); break;
       case 'lib': (async () => { const L = D24F.lib(); const v = await D24S.choose('Itens forjados da mesa', L.map((x2, i) => [String(i), `${x2.n} (${x2.rar || ''})`])); if (v == null) return; o.inv.push(Object.assign(deep(L[+v]), { uid: uid('it'), q: 1 })); this.save(true); })(); break;
     }
     return true;
@@ -26629,7 +26720,7 @@ const DSH = {
 /* ---------- registro no sistema ---------- */
 (() => {
   const sys = Systems.get('dnd24'); if (!sys || sys.id !== 'dnd24') return;
-  const H = '.d24sheet [data-dtab],.d24sheet [data-droll],.d24sheet [data-datk],.d24sheet [data-dact],.d24sheet [data-dcast],.d24sheet [data-dst],.d24sheet [data-dpip],.d24sheet [data-dslot],.d24sheet [data-dsk],.d24sheet [data-dpick],.d24sheet [data-dwk],.d24sheet [data-dmast],.d24sheet [data-dnm],.d24sheet [data-dspdel],.d24sheet [data-dfdel],.d24sheet [data-gmdel],.d24sheet [data-dstd],.d24sheet [data-dx],.d24sheet [data-bl],.d24sheet [data-vzb],.d24sheet [data-vzc],.d24sheet .d24fxe';
+  const H = '.d24sheet [data-dtab],.d24sheet [data-droll],.d24sheet [data-datk],.d24sheet [data-dact],.d24sheet [data-dcast],.d24sheet [data-dst],.d24sheet [data-dpip],.d24sheet [data-dslot],.d24sheet [data-dsk],.d24sheet [data-dpick],.d24sheet [data-dwk],.d24sheet [data-dmast],.d24sheet [data-dnm],.d24sheet [data-dspdel],.d24sheet [data-dfdel],.d24sheet [data-dsubxdel],.d24sheet [data-gmdel],.d24sheet [data-dstd],.d24sheet [data-dx],.d24sheet [data-bl],.d24sheet [data-vzb],.d24sheet [data-vzc],.d24sheet .d24fxe';
   sys.sheet = { html: (ch, tk) => DSH.html(ch, tk), refresh: (m, ch, g, tk) => { DSH.ch = ch; DSH.tk = tk || null; DSH.refresh(m); }, input: e => DSH.input(e), change: e => DSH.input(e),
     click: e => { const r = DSH.click(e); return r === true || !!(e.target.closest && e.target.closest(H)); }, quick: (tk, ch) => DSH.quick(tk, ch), quickClick: (b, tk, ch) => DSH.quickClick(b, tk, ch) };
   /* personagem novo: estrutura da ficha; criatura: bloco */
@@ -26919,7 +27010,7 @@ const D24Comp = {
       if (s === 'bg') return Object.values(D.bg).filter(x => this.srcOk(x) && this.match(x.n, x.en)).sort((a, b) => a.n.localeCompare(b.n)).map(x => this.card(x.n, `${this.pill(x.ab.map(a => D24_ABS[a]).join('/'))}${x.src && x.src !== 'LDJ' ? this.pill(x.src) : ''}`, `${x.d ? p(x.d) : ''}<p><b>Talento:</b> ${esc((D.feat[x.feat] || {}).n || x.feat)} · <b>Perícias:</b> ${x.sk.map(k => D24_SKL[k]).join(', ')} · <b>Ferramenta:</b> ${esc(x.tool || '—')}</p><p class="hint">Equipamento: ${(x.eq || []).map(([n, q]) => (q > 1 ? q + '× ' : '') + n).join(', ')}, ${x.gp} PO — ou 50 PO.</p>${this.ref(x)}`)).join('') || '<div class="empty">Nada.</div>';
       if (s === 'feat') { const cat = { origin: 'Origem', general: 'Geral', fs: 'Estilo de Luta', epic: 'Dádiva Épica' }; return Object.values(D.feat).filter(x => this.srcOk(x) && (!this.mt || x.cat === this.mt) && this.match(x.n, x.en, x.s)).sort((a, b) => a.n.localeCompare(b.n)).map(x => this.card(x.n, `${this.pill(cat[x.cat] || x.cat)}${x.lv ? this.pill('nível ' + x.lv + '+') : ''}${x.src && x.src !== 'LDJ' ? this.pill(x.src) : ''}`, p(x.s) + this.fx(x.fx) + this.ref(x), this.give('feat', x.id, 'Dar a um personagem'))).join('') || '<div class="empty">Nada.</div>'; }
       if (s === 'spell') {
-        const L = Object.values(D.spell).filter(x => this.srcOk(x) && !x.void && (this.lv === '' || x.l === +this.lv) && (!this.cls || (x.c || []).includes(this.cls)) && (!this.sch || x.e === this.sch) && this.match(x.n, x.en, x.s)).sort((a, b) => a.l - b.l || a.n.localeCompare(b.n));
+        const L = Object.values(D.spell).filter(x => this.srcOk(x) && !x.void && (this.lv === '' || x.l === +this.lv) && (!this.cls || (x.c || []).includes(this.cls)) && (!this.sch || x.e === this.sch) && this.match(x.n, x.en, x.aka || '', x.s)).sort((a, b) => a.l - b.l || a.n.localeCompare(b.n));
         return (L.length > 200 ? `<p class="hint">${L.length} magias — use a busca ou os filtros.</p>` : '') + L.slice(0, 200).map(x => this.card(x.n, `${this.pill(x.l ? x.l + 'º' : 'truque')}${this.pill(D24_SCH[x.e] || x.e || '')}${x.cc ? this.pill('C', '#4fb3c8') : ''}${x.rit ? this.pill('R') : ''}${x.src && x.src !== 'LDJ' ? this.pill(x.src) : ''}`,
           `<p class="hint">${esc({ a: 'Ação', b: 'Ação Bônus', r: 'Reação' }[x.t] || x.t)} · ${esc(typeof x.rg === 'number' ? U.fmt(U.fromFt(x.rg), { single: true }) : x.rg === 'touch' ? 'Toque' : x.rg === 'self' ? 'Pessoal' : String(x.rg || ''))} · ${esc(x.cp || '')} · ${esc(x.du || '')} · ${(x.c || []).map(c => (D.cls[c] || { n: c }).n).join(', ')}</p>${p(x.s)}${this.ref(x)}`, this.give('spell', x.id, 'Ensinar'))).join('') || '<div class="empty">Nada.</div>';
       }
